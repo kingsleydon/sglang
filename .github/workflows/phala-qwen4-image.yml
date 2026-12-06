@@ -22,7 +22,7 @@ jobs:
       attestations: write
     env:
       BASE_IMAGE: lmsysorg/sglang:qwen4@sha256:a574b8c4d271459718a64f9dacd5ba373fcd4e75ee99770abeab4203557eccbd
-      IMAGE: ghcr.io/phala-network/sglang:phala-qwen4-lora-3
+      IMAGE: ghcr.io/kingsleydon/sglang:phala-qwen4-lora-3
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -104,7 +104,7 @@ jobs:
           from urllib.request import Request, urlopen
 
           registry = "https://ghcr.io"
-          repo = "phala-network/sglang"
+          repo = "kingsleydon/sglang"
           with urlopen(f"{registry}/token?scope=repository:{repo}:pull", timeout=20) as response:
               token = json.load(response)["token"]
           request = Request(f"{registry}/v2/{repo}/manifests/{os.environ['GITHUB_REF_NAME']}", headers={
@@ -131,6 +131,6 @@ jobs:
       - name: Attest the image's build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-name: ghcr.io/phala-network/sglang
+          subject-name: ghcr.io/kingsleydon/sglang
           subject-digest: ${{ steps.publish.outputs.digest }}
           push-to-registry: false

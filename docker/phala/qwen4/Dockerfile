@@ -2,7 +2,7 @@
 FROM lmsysorg/sglang:qwen4@sha256:a574b8c4d271459718a64f9dacd5ba373fcd4e75ee99770abeab4203557eccbd
 
 ARG RECIPE_REVISION
-LABEL org.opencontainers.image.source="https://github.com/Phala-Network/sglang" \
+LABEL org.opencontainers.image.source="https://github.com/kingsleydon/sglang" \
       org.opencontainers.image.revision="$RECIPE_REVISION" \
       org.opencontainers.image.version="phala-qwen4-lora-3" \
       org.phala.upstream-engine.revision="cd1dc2840977f9a39c731442f09fcee9cabd2225"
