@@ -12,22 +12,28 @@ from urllib.request import Request, urlopen
 from image import QWEN4_TAG, QWEN_TAG, TAG
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--qwen38", action="store_true")
-parser.add_argument("--qwen4", action="store_true")
+models = parser.add_mutually_exclusive_group()
+models.add_argument("--qwen38", action="store_true")
+models.add_argument("--qwen4", action="store_true")
+models.add_argument("--deepseek-fork", action="store_true")
 parser.add_argument("digest")
 args = parser.parse_args()
 
-if args.qwen38 and args.qwen4:
-    parser.error("--qwen38 and --qwen4 are mutually exclusive")
-repo = "kingsleydon/sglang" if args.qwen38 or args.qwen4 else "phala-network/sglang"
+repo = (
+    "kingsleydon/sglang"
+    if args.qwen38 or args.qwen4 or args.deepseek_fork
+    else "phala-network/sglang"
+)
 tag = QWEN4_TAG if args.qwen4 else QWEN_TAG if args.qwen38 else TAG
 registry = "https://ghcr.io"
 digest = args.digest
-if (
-    not re.fullmatch(r"sha256:[a-f0-9]{64}", digest)
-    or os.environ["GITHUB_REF"] != f"refs/tags/{tag}"
-):
-    raise ValueError("Expected the release tag and a full manifest digest")
+ref = (
+    "refs/heads/codex/sglang-v1.0.0-maintenance"
+    if args.deepseek_fork
+    else f"refs/tags/{tag}"
+)
+if not re.fullmatch(r"sha256:[a-f0-9]{64}", digest) or os.environ["GITHUB_REF"] != ref:
+    raise ValueError(f"Expected {ref} and a full manifest digest")
 auth = f"{os.environ['GITHUB_ACTOR']}:{os.environ['GH_TOKEN']}".encode()
 request = Request(
     f"{registry}/token?service=ghcr.io&scope=repository:{repo}:pull,push",
