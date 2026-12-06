@@ -16,13 +16,14 @@ package=ghcr.io/phala-network/sglang
 
 # Personal-fork publication when organization Actions is unavailable
 repo=kingsleydon/sglang
-package=ghcr.io/kingsleydon/sglang-qwen3-8
+package=ghcr.io/kingsleydon/sglang
 ```
 
 Use the selected repository for the tag, GitHub Release, workflow dispatch and
-attestation. The workflow authenticates its GHCR lookup with its own token,
-including on the first publish to the fallback package. GHCR must allow the
-selected repository's workflow to write its package.
+attestation. The workflow authenticates its GHCR tag lookup with its own
+token. GHCR must grant the selected repository's workflow write access to
+the package. The published fork image is available at
+`ghcr.io/kingsleydon/sglang:phala-v0.5.23-3@sha256:ad3fd2131d2b251f778f8743996c1edf71c87e0aa0fc7714c1b6d93f7d14eb5e`.
 
 ```sh
 set -eu
