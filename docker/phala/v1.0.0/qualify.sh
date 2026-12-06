@@ -15,7 +15,7 @@ if (( $# == 0 )); then
     --build-arg "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" --iidfile "$tmp/iid" "$tmp/context"
   image=$(cat "$tmp/iid")
 else
-  [[ $# == 1 && $1 =~ ^ghcr\.io/phala-network/sglang@sha256:[a-f0-9]{64}$ ]]
+  [[ $# == 1 && $1 =~ ^ghcr\.io/(phala-network|kingsleydon)/sglang@sha256:[a-f0-9]{64}$ ]]
   image=$1
 fi
 python3 "$recipe/image.py" verify "$image" | tee -a "$summary"
