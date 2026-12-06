@@ -98,6 +98,7 @@ jobs:
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft,tagName |
             jq -e --arg tag "$GITHUB_REF_NAME" '.tagName == $tag and (.isDraft | not)'
           python - <<'PY'
+          import base64
           import json
           import os
           from urllib.error import HTTPError
@@ -105,7 +106,10 @@ jobs:
 
           registry = "https://ghcr.io"
           repo = "kingsleydon/sglang-qwen4"
-          with urlopen(f"{registry}/token?scope=repository:{repo}:pull", timeout=20) as response:
+          # Authenticated: GHCR refuses anonymous tokens for a package that does not exist yet.
+          basic = base64.b64encode(f"{os.environ['GITHUB_ACTOR']}:{os.environ['GH_TOKEN']}".encode()).decode()
+          token_request = Request(f"{registry}/token?scope=repository:{repo}:pull", headers={"Authorization": f"Basic {basic}"})
+          with urlopen(token_request, timeout=20) as response:
               token = json.load(response)["token"]
           request = Request(f"{registry}/v2/{repo}/manifests/{os.environ['GITHUB_REF_NAME']}", headers={
               "Authorization": f"Bearer {token}",
