@@ -63,15 +63,16 @@ acceptance remain canary gates.
 The release commands are run after the PR is merged at the merge commit.
 
 ```bash
-repo=Phala-Network/sglang
+repo=kingsleydon/sglang
 merge_sha=<merge-commit-sha>
 tag=phala-qwen4-lora-3
-git fetch origin main
-git tag "$tag" "$merge_sha"
-git push origin "$tag"
-gh release create "$tag" --repo "$repo" --title "$tag" --notes "Qwen4 LoRA decode metadata reuse"
+git push "https://github.com/$repo.git" "$merge_sha:refs/tags/$tag"
+gh release create "$tag" --repo "$repo" --verify-tag --title "$tag" --notes "Qwen4 LoRA decode metadata reuse"
 gh workflow run phala-qwen4-image.yml --repo "$repo" --ref "$tag"
 digest=sha256:<published-image-digest>
-gh attestation verify "oci://ghcr.io/phala-network/sglang@$digest" \
+gh attestation verify "oci://ghcr.io/kingsleydon/sglang@$digest" \
   --repo "$repo" --source-ref "refs/tags/$tag"
 ```
+
+The published image is available at
+`ghcr.io/kingsleydon/sglang:phala-qwen4-lora-3@sha256:fc41fcb74f867a49f9556936fa4ddeede171b60b6dd534fd3c4992a7109a6b3e`.
