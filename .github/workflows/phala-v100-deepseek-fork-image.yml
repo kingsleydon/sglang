@@ -42,9 +42,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
           test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$RELEASE_SHA"
           git merge-base --is-ancestor "$RELEASE_SHA" "$GITHUB_SHA"
-          git fetch --no-tags https://github.com/sgl-project/sglang.git refs/tags/v1.0.0
-          upstream=$(git rev-parse 'FETCH_HEAD^{commit}')
-          test "$upstream" = 168f85b3a1d85935da845cef2dd7fdd777329db1
+          upstream=168f85b3a1d85935da845cef2dd7fdd777329db1
+          git fetch --no-tags https://github.com/sgl-project/sglang.git "$upstream"
           git merge-base --is-ancestor "$upstream" HEAD
       - name: Free space for the pinned linux/amd64 CUDA image
         run: |
