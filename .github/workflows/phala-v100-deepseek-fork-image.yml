@@ -1,0 +1,106 @@
+name: Phala DeepSeek V4.1 fork image
+
+on:
+  push:
+    branches: ['phala/lora-v2-r7-image']
+    paths:
+      - '.github/workflows/phala-v100-deepseek-fork-image.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phala-dsv41-fork-v100
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'kingsleydon/sglang' && github.repository_id == '1462256475'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 105
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      PACKAGE: ghcr.io/kingsleydon/sglang
+      RECIPE: docker/phala/v1.0.0
+      RELEASE_TAG: sglang-v1.0.0-phala-deepseek-v4.1-tp2-r7-rc1
+      RELEASE_SHA: a495fbcf06edaeff3c2ccc2f3de57015464e7b53
+    steps:
+      # The approved release tree predates this workflow. Run on maintenance
+      # and build from the independently pinned release tag.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the release source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$RELEASE_SHA"
+          git merge-base --is-ancestor "$RELEASE_SHA" "$GITHUB_SHA"
+          upstream=168f85b3a1d85935da845cef2dd7fdd777329db1
+          git fetch --no-tags https://github.com/sgl-project/sglang.git refs/tags/v1.0.0
+          git cat-file -e "$upstream^{commit}"
+          git merge-base --is-ancestor "$upstream" HEAD
+      - name: Free space for the pinned linux/amd64 CUDA image
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache /usr/local/share/boost
+          df -h /var/lib/docker
+      - name: Build and push the image by digest
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          context=$(mktemp -d)
+          trap 'docker buildx rm phala-dsv41-builder; rm -rf "$context"; docker logout ghcr.io' EXIT
+          python3 "$RECIPE/image.py" context "$context"
+          docker buildx create --name phala-dsv41-builder --driver docker-container --driver-opt image=moby/buildkit@sha256:72bda77240181301a0d5ee57d39fa58e4aabd7eff26f81bbf108088caf810f05
+          docker buildx build --builder phala-dsv41-builder --platform linux/amd64 --network none --provenance=false \
+            --build-arg "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" \
+            --output "type=image,name=$PACKAGE,push=true,push-by-digest=true,rewrite-timestamp=true" \
+            --metadata-file "$RUNNER_TEMP/manifest.json" "$context"
+          digest=$(jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/manifest.json")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "TEST_IMAGE=$PACKAGE@$digest" >> "$GITHUB_ENV"
+      - name: Qualify the exact candidate digest
+        run: |
+          set -euo pipefail
+          docker pull --platform linux/amd64 "$TEST_IMAGE"
+          # Use the fork-qualified image name with the tagged source and tests.
+          git show "$GITHUB_SHA:$RECIPE/qualify.sh" | bash -s -- "$TEST_IMAGE"
+      - name: Generate the GitHub Actions provenance predicate
+        id: provenance
+        uses: actions/attest-build-provenance/predicate@864457a58d4733d7f1574bd8821fa24e02cf7538
+      - name: Record the checked-out release input in provenance
+        env:
+          PREDICATE: ${{ steps.provenance.outputs.predicate }}
+        run: |
+          jq -e --arg uri "git+https://github.com/$GITHUB_REPOSITORY@refs/tags/$RELEASE_TAG" \
+            --arg sha "$RELEASE_SHA" \
+            '.buildDefinition.resolvedDependencies += [{uri: $uri, digest: {gitCommit: $sha}}]' \
+            <<< "$PREDICATE" > "$RUNNER_TEMP/deepseek-provenance.json"
+      - name: Attest the qualified candidate digest
+        uses: actions/attest@daf44fb950173508f38bd2406030372c1d1162b1
+        env:
+          NODE_OPTIONS: '--max-http-header-size=32768'
+        with:
+          subject-name: ghcr.io/kingsleydon/sglang
+          subject-digest: ${{ steps.build.outputs.digest }}
+          predicate-type: ${{ steps.provenance.outputs.predicate-type }}
+          predicate-path: ${{ runner.temp }}/deepseek-provenance.json
+      - name: Publish and read back the release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git show "$GITHUB_SHA:$RECIPE/promote.py" > "$RUNNER_TEMP/deepseek-promote.py"
+          ref=$(PYTHONPATH="$RECIPE" python3 "$RUNNER_TEMP/deepseek-promote.py" --deepseek-fork "${TEST_IMAGE##*@}")
+          docker pull --platform linux/amd64 "$PACKAGE:$RELEASE_TAG"
+          test "$(docker image inspect --format '{{.Id}}' "$PACKAGE:$RELEASE_TAG")" = "$(docker image inspect --format '{{.Id}}' "$TEST_IMAGE")"
+          printf 'Source %s and qualified image %s\n' "$RELEASE_SHA" "$ref" | tee -a "$GITHUB_STEP_SUMMARY"
