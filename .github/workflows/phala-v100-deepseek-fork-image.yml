@@ -73,6 +73,7 @@ jobs:
           set -euo pipefail
           docker pull --platform linux/amd64 "$TEST_IMAGE"
           # Use the fork-qualified image name with the tagged source and tests.
+          # The fork qualifier accepts the fork registry namespace.
           git show "$GITHUB_SHA:$RECIPE/qualify.sh" | bash -s -- "$TEST_IMAGE"
       - name: Generate the GitHub Actions provenance predicate
         id: provenance
