@@ -26,8 +26,8 @@ jobs:
     env:
       PACKAGE: ghcr.io/kingsleydon/sglang
       RECIPE: docker/phala/v1.0.0
-      RELEASE_TAG: sglang-v1.0.0-phala-deepseek-v4.1-tp2-r5
-      RELEASE_SHA: 345de8a7d816a7ad96c930dab6c661eab0ab7ae5
+      RELEASE_TAG: sglang-v1.0.0-phala-deepseek-v4.1-tp2-r7-rc1
+      RELEASE_SHA: a495fbcf06
     steps:
       # The approved release tree predates this workflow. Run on maintenance
       # and build from the independently pinned release tag.
