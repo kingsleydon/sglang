@@ -106,3 +106,20 @@ sh docker/phala/qwen4/verify_recurrent_state.sh "$image"
 # CPU regression tests. The test patch is not part of the image.
 sh docker/phala/qwen4/test_recurrent_state.sh "$image"
 ```
+
+Release it after the PR is merged. The workflow runs only at the tag
+`phala-qwen4-lora-4`, repeats the checks above before it pushes, refuses to
+overwrite an existing image tag, and attests the digest. B300 acceptance of
+the live image against this one is a separate gate.
+
+```bash
+repo=kingsleydon/sglang
+merge_sha=<merge-commit-sha>
+tag=phala-qwen4-lora-4
+git push "https://github.com/$repo.git" "$merge_sha:refs/tags/$tag"
+gh release create "$tag" --repo "$repo" --verify-tag --title "$tag" --notes "Qwen4 recurrent-state checkpoint fix"
+gh workflow run phala-qwen4-recurrent-state-image.yml --repo "$repo" --ref "$tag"
+digest=sha256:<published-image-digest>
+gh attestation verify "oci://ghcr.io/kingsleydon/sglang@$digest" \
+  --repo "$repo" --source-ref "refs/tags/$tag"
+```
