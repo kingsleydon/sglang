@@ -1,0 +1,113 @@
+name: Phala Qwen4 recurrent-state release image
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phala-qwen4-recurrent-state-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-qwen4-recurrent-state:
+    if: github.repository == 'kingsleydon/sglang' && github.ref == 'refs/tags/phala-qwen4-lora-4'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      # The base of record: its engine source is in no public repository.
+      BASE_IMAGE: ghcr.io/kingsleydon/sglang-qwen4:phala-qwen4-lora-3@sha256:fc41fcb74f867a49f9556936fa4ddeede171b60b6dd534fd3c4992a7109a6b3e
+      IMAGE: ghcr.io/kingsleydon/sglang:${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify the immutable source release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object.sha')" = "$GITHUB_SHA"
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,tagName |
+            jq -e --arg tag "$GITHUB_REF_NAME" '.tagName == $tag and ((.isDraft or .isPrerelease) | not)'
+      - name: Make room for the pinned base image
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Build from the pinned base
+        run: |
+          set -euo pipefail
+          docker pull "$BASE_IMAGE"
+          docker build --pull=false --network=none --file docker/phala/qwen4/recurrent-state.Dockerfile \
+            --build-arg "RECIPE_REVISION=$GITHUB_SHA" --iidfile "$RUNNER_TEMP/image-id" --tag "$IMAGE" .
+      - name: Verify that only the two patched files differ from the base
+        run: sh docker/phala/qwen4/verify_recurrent_state.sh "$(cat "$RUNNER_TEMP/image-id")"
+      - name: Run the recurrent-state CPU tests
+        run: sh docker/phala/qwen4/test_recurrent_state.sh "$(cat "$RUNNER_TEMP/image-id")"
+      - name: Verify the CLI and CPU LoRA behavior
+        run: |
+          set -euo pipefail
+          image_id=$(cat "$RUNNER_TEMP/image-id")
+          run=(docker run --rm --pull=never --network=none --env NVIDIA_VISIBLE_DEVICES=none)
+          "${run[@]}" --entrypoint hf "$image_id" download --help >/dev/null
+          "${run[@]}" --entrypoint sglang "$image_id" serve --model-type llm --dry-run \
+            --model-path dummy --enable-lora --lora-backend triton_v2 \
+            --max-lora-rank 1 --lora-target-modules o_proj out_proj ffn_out
+          "${run[@]}" -i --entrypoint python "$image_id" - -v < test/manual/lora/test_qwen4_ffn_out_lora.py
+          "${run[@]}" -i --entrypoint python "$image_id" - < test/manual/lora/test_triton_v2_decode_metadata_reuse.py
+      - name: Publish and verify the same image
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object.sha')" = "$GITHUB_SHA"
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft,tagName |
+            jq -e --arg tag "$GITHUB_REF_NAME" '.tagName == $tag and (.isDraft | not)'
+          python - <<'PY'
+          import base64
+          import json
+          import os
+          from urllib.error import HTTPError
+          from urllib.request import Request, urlopen
+
+          registry = "https://ghcr.io"
+          repo = "kingsleydon/sglang"
+          # Authenticated: GHCR refuses anonymous tokens for a package that does not exist yet.
+          basic = base64.b64encode(f"{os.environ['GITHUB_ACTOR']}:{os.environ['GH_TOKEN']}".encode()).decode()
+          token_request = Request(f"{registry}/token?scope=repository:{repo}:pull", headers={"Authorization": f"Basic {basic}"})
+          with urlopen(token_request, timeout=20) as response:
+              token = json.load(response)["token"]
+          request = Request(f"{registry}/v2/{repo}/manifests/{os.environ['GITHUB_REF_NAME']}", headers={
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json",
+          })
+          try:
+              with urlopen(request, timeout=20):
+                  raise RuntimeError("The immutable image tag already exists")
+          except HTTPError as error:
+              if error.code != 404:
+                  raise
+          PY
+          export DOCKER_CONFIG="$RUNNER_TEMP/qwen4-docker-auth"
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE" | tee "$RUNNER_TEMP/push.log"
+          digest=$(sed -n 's/.*digest: \(sha256:[a-f0-9]\{64\}\) size:.*/\1/p' "$RUNNER_TEMP/push.log")
+          test -n "$digest"
+          docker pull "$IMAGE@$digest"
+          test "$(docker image inspect --format '{{.Id}}' "$IMAGE@$digest")" = "$(cat "$RUNNER_TEMP/image-id")"
+          printf 'Phala release image %s@%s\n' "$IMAGE" "$digest" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Attest the image's build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/kingsleydon/sglang
+          subject-digest: ${{ steps.publish.outputs.digest }}
+          push-to-registry: false

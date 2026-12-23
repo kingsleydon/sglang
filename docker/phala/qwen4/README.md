@@ -76,3 +76,50 @@ gh attestation verify "oci://ghcr.io/kingsleydon/sglang@$digest" \
 
 The published image is available at
 `ghcr.io/kingsleydon/sglang:phala-qwen4-lora-3@sha256:fc41fcb74f867a49f9556936fa4ddeede171b60b6dd534fd3c4992a7109a6b3e`.
+
+## `phala-qwen4-lora-4`: recurrent-state fix
+
+**The base of record is the published image digest, not a commit.** The engine
+revision `cd1dc2840977f9a39c731442f09fcee9cabd2225` is a snapshot commit that
+exists only in the Git history inside the upstream image. It is not in any
+public repository we know of, so the engine source cannot be fetched or rebuilt
+from Git. `recurrent-state.Dockerfile` therefore starts from
+`ghcr.io/kingsleydon/sglang-qwen4:phala-qwen4-lora-3@sha256:fc41fcb74f867a49f9556936fa4ddeede171b60b6dd534fd3c4992a7109a6b3e`,
+and its patches are diffs against the files in that image. Keep that digest
+available for as long as this image or a successor is in use.
+
+The image replaces two scheduler files and changes nothing else. In
+`phala-qwen4-lora-3`, a decode result chose the next recurrent-state slot by
+predicting the following launch. A prefill on one side of a checkpoint boundary
+broke the prediction, and a request that stopped one token before the next
+boundary could cache the wrong state under a valid prefix. The patch backports
+[Phala-Network/sglang#191](https://github.com/Phala-Network/sglang/pull/191).
+
+Build and check it locally:
+
+```bash
+image=local/sglang-qwen4:recurrent-state
+docker build --network none -f docker/phala/qwen4/recurrent-state.Dockerfile \
+  --build-arg "RECIPE_REVISION=$(git rev-parse HEAD)" -t "$image" .
+# Layers, config, file metadata and source hashes: only the two files may differ.
+sh docker/phala/qwen4/verify_recurrent_state.sh "$image"
+# CPU regression tests. The test patch is not part of the image.
+sh docker/phala/qwen4/test_recurrent_state.sh "$image"
+```
+
+Release it after the PR is merged. The workflow runs only at the tag
+`phala-qwen4-lora-4`, repeats the checks above before it pushes, refuses to
+overwrite an existing image tag, and attests the digest. B300 acceptance of
+the live image against this one is a separate gate.
+
+```bash
+repo=kingsleydon/sglang
+merge_sha=<merge-commit-sha>
+tag=phala-qwen4-lora-4
+git push "https://github.com/$repo.git" "$merge_sha:refs/tags/$tag"
+gh release create "$tag" --repo "$repo" --verify-tag --title "$tag" --notes "Qwen4 recurrent-state checkpoint fix"
+gh workflow run phala-qwen4-recurrent-state-image.yml --repo "$repo" --ref "$tag"
+digest=sha256:<published-image-digest>
+gh attestation verify "oci://ghcr.io/kingsleydon/sglang@$digest" \
+  --repo "$repo" --source-ref "refs/tags/$tag"
+```

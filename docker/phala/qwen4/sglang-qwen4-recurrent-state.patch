@@ -1,0 +1,193 @@
+diff --git a/python/sglang/srt/managers/schedule_batch.py b/python/sglang/srt/managers/schedule_batch.py
+index d22425f..9ce1589 100644
+--- a/python/sglang/srt/managers/schedule_batch.py
++++ b/python/sglang/srt/managers/schedule_batch.py
+@@ -2114,7 +2114,6 @@ class ScheduleBatch(ScheduleBatchDisaggregationDecodeMixin):
+     mamba_track_seqlens_cpu: Optional[List[int]] = None
+     mamba_prefill_track_mask_cpu: Optional[List[bool]] = None
+     mamba_track_mask_cpu: Optional[List[bool]] = None  # shape: [b]
+-    mamba_track_mask_next_cpu: Optional[List[bool]] = None  # shape: [b]
+     mamba_decode_batch_idx_cpu: Optional[List[int]] = None  # shape: [b]
+     # Lazy + spec: this iteration's per-req scatter positions, -1 for none
+     # (see mamba_lazy_spec_prepare).
+@@ -3302,7 +3301,6 @@ class ScheduleBatch(ScheduleBatchDisaggregationDecodeMixin):
+             from sglang.srt.speculative.spec_utils import spec_prepare_for_decode
+ 
+             self.mamba_track_mask_cpu = None
+-            self.mamba_track_mask_next_cpu = None
+             self.mamba_decode_batch_idx_cpu = None
+             spec_prepare_for_decode(self)
+             return
+@@ -3344,8 +3342,7 @@ class ScheduleBatch(ScheduleBatchDisaggregationDecodeMixin):
+ 
+         if get_exec().mamba.enable_mamba_extra_buffer:
+             mamba_track_interval = mamba_track_grid(self.tree_cache.page_size)
+-            track_remainders_cpu = self.seq_lens_cpu % mamba_track_interval
+-            track_mask_cpu = track_remainders_cpu == 0
++            track_mask_cpu = self.seq_lens_cpu % mamba_track_interval == 0
+ 
+             if len(self.reqs) == 0:
+                 self.mamba_track_indices = torch.empty(
+@@ -3360,11 +3357,6 @@ class ScheduleBatch(ScheduleBatchDisaggregationDecodeMixin):
+                 set_mamba_track_indices_from_reqs(self)
+ 
+             self.mamba_track_mask_cpu = track_mask_cpu.tolist()
+-            self.mamba_track_mask_next_cpu = (
+-                (track_remainders_cpu == mamba_track_interval - 1).tolist()
+-                if self.enable_overlap
+-                else None
+-            )
+             # ScheduleBatch.copy() snapshots the list of requests, but the Req
+             # objects remain shared. The next overlapped decode can therefore
+             # advance their counters before this batch's result is processed.
+@@ -3441,7 +3433,6 @@ class ScheduleBatch(ScheduleBatchDisaggregationDecodeMixin):
+         self.mamba_track_seqlens_cpu = None
+         self.mamba_prefill_track_mask_cpu = None
+         self.mamba_track_mask_cpu = None
+-        self.mamba_track_mask_next_cpu = None
+         self.mamba_decode_batch_idx_cpu = None
+         self.mamba_lazy_spec_track_positions_cpu = None
+         self.mamba_cow_src_indices = None
+@@ -3504,7 +3495,6 @@ class ScheduleBatch(ScheduleBatchDisaggregationDecodeMixin):
+         self.mamba_track_seqlens_cpu = None
+         self.mamba_prefill_track_mask_cpu = None
+         self.mamba_track_mask_cpu = None
+-        self.mamba_track_mask_next_cpu = None
+         self.mamba_decode_batch_idx_cpu = None
+         self.mamba_lazy_spec_track_positions_cpu = None
+         if self.return_logprob and other.return_logprob:
+@@ -3576,7 +3566,6 @@ class ScheduleBatch(ScheduleBatchDisaggregationDecodeMixin):
+             mamba_track_seqlens_cpu=self.mamba_track_seqlens_cpu,
+             mamba_prefill_track_mask_cpu=self.mamba_prefill_track_mask_cpu,
+             mamba_track_mask_cpu=self.mamba_track_mask_cpu,
+-            mamba_track_mask_next_cpu=self.mamba_track_mask_next_cpu,
+             mamba_decode_batch_idx_cpu=self.mamba_decode_batch_idx_cpu,
+             mamba_lazy_spec_track_positions_cpu=self.mamba_lazy_spec_track_positions_cpu,
+             dp_cooperation_info=self.dp_cooperation_info,
+diff --git a/python/sglang/srt/managers/scheduler_components/batch_result_processor.py b/python/sglang/srt/managers/scheduler_components/batch_result_processor.py
+index 86f01d0..c9e373d 100644
+--- a/python/sglang/srt/managers/scheduler_components/batch_result_processor.py
++++ b/python/sglang/srt/managers/scheduler_components/batch_result_processor.py
+@@ -1580,9 +1580,7 @@ class SchedulerBatchResultProcessor:
+         num_new_tokens: int = 1,
+     ):
+         lazy = get_exec().mamba.enable_mamba_extra_buffer_lazy
+-        known_mamba_boundary = None
+         completed_mamba_boundary = None
+-        lookahead = 0
+         if batch.mamba_track_mask_cpu is not None:
+             completed_mamba_boundary = bool(batch.mamba_track_mask_cpu[i])
+             lookahead = req.decode_batch_idx - batch.mamba_decode_batch_idx_cpu[i]
+@@ -1590,34 +1588,12 @@ class SchedulerBatchResultProcessor:
+                 f"mamba result lookahead={lookahead} for req {req.rid}; "
+                 "overlap advanced more than one decode batch"
+             )
+-            if lookahead == 0:
+-                known_mamba_boundary = bool(batch.mamba_track_mask_cpu[i])
+-            else:
+-                known_mamba_boundary = bool(batch.mamba_track_mask_next_cpu[i])
+-
+-            if completed_mamba_boundary and not lazy:
+-                kv_storage_of(
+-                    batch.req_to_token_pool, batch.token_to_kv_pool_allocator
+-                ).advance(
+-                    req,
+-                    tracking=TrackingAdvance(
+-                        boundary=req.kv.kv_committed_len - lookahead,
+-                        last_position=batch.mamba_track_buffer_indices[i],
+-                        preserve_previous=True,
+-                    ),
+-                )
+ 
+         # Called here (after update_finish_state) so req.finished() is valid
+         # for mamba_lazy_post_decode_at_boundary inside.
+-        should_update = completed_mamba_boundary if lazy else known_mamba_boundary
+-        if should_update is None or should_update:
+-            self._mamba_prefix_cache_update(
+-                req,
+-                batch,
+-                result,
+-                i,
+-                known_boundary=not lazy and known_mamba_boundary is True,
+-            )
++        # None is a verify, whose crossing is only known from its result.
++        if completed_mamba_boundary is None or completed_mamba_boundary:
++            self._mamba_prefix_cache_update(req, batch, result, i)
+ 
+         if (
+             get_disagg().disaggregation_decode_enable_offload_kvcache
+@@ -1748,12 +1724,12 @@ class SchedulerBatchResultProcessor:
+         batch: ScheduleBatch,
+         result: GenerationBatchResult,
+         i: int,
+-        known_boundary: bool = False,
+     ) -> None:
+         """Update mamba track state at ping-pong boundaries.
+ 
+-        Non-lazy: swap the ping-pong index so the next forward writes to
+-        the alternate slot.
++        Non-lazy: publish the slot this batch's launch wrote and point the next
++        write at the other one, in one step. Both come from the launch snapshot:
++        whether another forward launched since says nothing about the write.
+         Lazy: keep the same index (prealloc handles the swap) and run
+         post-decode cleanup to free the temporary second slot.
+         """
+@@ -1764,15 +1740,9 @@ class SchedulerBatchResultProcessor:
+             return
+ 
+         lazy = get_exec().mamba.enable_mamba_extra_buffer_lazy
+-        if known_boundary:
+-            self._mamba_assert_committed_len_lookahead(req)
+-            track_seqlen = req.kv.kv_committed_len
+-            assert track_seqlen % mamba_track_grid(self.tree_cache.page_size) == 0
+-            at_boundary = True
+-        else:
+-            at_boundary, track_seqlen = self._mamba_check_track_boundary(
+-                req, batch, result, i
+-            )
++        at_boundary, track_seqlen = self._mamba_check_track_boundary(
++            req, batch, result, i
++        )
+ 
+         if lazy and not batch.spec_algorithm.is_none():
+             # For spec, at_boundary means this step actually crossed an interval.
+@@ -1783,31 +1753,26 @@ class SchedulerBatchResultProcessor:
+             return
+ 
+         track_idx = req.kv.mamba_next_track_idx
+-        if not known_boundary and batch.mamba_track_buffer_indices is not None:
++        if batch.mamba_track_buffer_indices is not None:
+             track_idx = batch.mamba_track_buffer_indices[i]
+         storage = kv_storage_of(
+             batch.req_to_token_pool, batch.token_to_kv_pool_allocator
+         )
+         if lazy:
+-            if not known_boundary:
+-                storage.advance(req, tracking=TrackingAdvance(boundary=track_seqlen))
++            storage.advance(req, tracking=TrackingAdvance(boundary=track_seqlen))
+             self.mamba_lazy_post_decode_at_boundary(req, batch, track_idx)
+         else:
+-            if not known_boundary:
+-                storage.advance(
+-                    req,
+-                    tracking=TrackingAdvance(
+-                        boundary=track_seqlen,
+-                        last_position=track_idx,
+-                        preserve_previous=True,
+-                    ),
+-                )
++            if batch.spec_algorithm.is_none():
++                self._mamba_assert_committed_len_lookahead(req)
+             storage.advance(
+                 req,
+                 tracking=TrackingAdvance(
++                    boundary=track_seqlen,
++                    last_position=track_idx,
++                    preserve_previous=True,
+                     next_position=batch.req_to_token_pool.get_mamba_ping_pong_other_idx(
+                         track_idx
+-                    )
++                    ),
+                 ),
+             )
+ 
